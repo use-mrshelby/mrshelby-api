@@ -305,6 +305,22 @@ function saudeDoRastreio(registros) {
     alertas.push(`O ciclo não roda há ${minutosSemCiclo} minutos.`);
   }
   if (saude.erro) alertas.push(`A última rodada terminou com erro: ${saude.erro}`);
+
+  // Ciclo rodando e transportadora muda é o pior caso: nada falha, nada anda.
+  // Foi o que aconteceu em 03/12/2026, quando a API intermediária foi
+  // desligada por cobrança — o ciclo terminava "sem erro" e o painel seguia
+  // verde enquanto nenhuma consulta voltava com status.
+  const consultas = saude.consultas ?? 0;
+  const obtidos = saude.status_obtidos ?? 0;
+  if (consultas > 0 && obtidos === 0) {
+    alertas.push(
+      `Nenhuma transportadora respondeu na última rodada (${consultas} consultas, nenhum status).`
+    );
+  } else if (consultas >= 20 && obtidos < consultas / 2) {
+    alertas.push(
+      `Só ${obtidos} de ${consultas} consultas voltaram com status na última rodada.`
+    );
+  }
   if (horasSemEntrega !== null && horasSemEntrega > HORAS_SEM_ENTREGA_ALERTA) {
     alertas.push(`Nenhuma entrega reconhecida há ${Math.round(horasSemEntrega)} horas.`);
   }
@@ -316,6 +332,9 @@ function saudeDoRastreio(registros) {
     ultima_entrega: ultimaEntrega ? new Date(ultimaEntrega).toISOString() : null,
     horas_sem_entrega: horasSemEntrega === null ? null : Math.round(horasSemEntrega * 10) / 10,
     pausados,
+    consultas,
+    status_obtidos: obtidos,
+    sem_resposta: saude.sem_resposta ?? 0,
     acompanhados: valores.filter((r) => r.last_status !== "delivered").length,
     alertas,
   };
@@ -443,4 +462,4 @@ async function listarAnomalias() {
   };
 }
 
-module.exports = { listarAnomalias, classificar, GRUPOS };
+module.exports = { listarAnomalias, classificar, saudeDoRastreio, GRUPOS };

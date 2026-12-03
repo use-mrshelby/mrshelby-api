@@ -240,11 +240,16 @@
       : s.horas_sem_entrega < 24 ? "há " + Math.round(s.horas_sem_entrega) + "h"
       : "há " + Math.round(s.horas_sem_entrega / 24) + " dias";
 
+    var respostas = s.consultas
+      ? s.status_obtidos + " de " + s.consultas
+      : "nenhuma consulta";
+
     var itens = [
       { rotulo: "Última rodada", valor: tempoCiclo },
+      { rotulo: "Respostas na última rodada", valor: respostas },
       { rotulo: "Última entrega vista", valor: tempoEntrega },
       { rotulo: "Em acompanhamento", valor: s.acompanhados },
-      { rotulo: "Sem resposta da transportadora", valor: s.pausados },
+      { rotulo: "Códigos pausados", valor: s.pausados },
     ];
 
     var html = '<div class="saude' + (s.alertas.length ? " alerta" : "") + '">'

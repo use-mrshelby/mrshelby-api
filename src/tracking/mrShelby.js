@@ -9,7 +9,7 @@
 require("dotenv").config();
 const axios = require("axios");
 const shopify = require("../shopify/client");
-const { getTracking, patchTracking, listarTrackings } = require("../db");
+const { getTracking, patchTracking, listarTrackings, gravarSaude } = require("../db");
 const logger = require("../logger");
 
 const API_BASE = (process.env.MR_SHELBY_API_URL || "https://mrshelby-api.vercel.app").replace(/\/$/, "");
@@ -210,6 +210,8 @@ async function getActiveTrackings() {
 
   const results = [];
   let ignorados = 0;
+  let consultadas = 0;
+  let semResposta = 0;
 
   for (const trackingNumber of trackingNumbers) {
     const carrier = getCarrier(trackingNumber);
@@ -221,6 +223,8 @@ async function getActiveTrackings() {
       ignorados++;
       continue;
     }
+
+    consultadas++;
 
     try {
       const consulta = {
@@ -245,6 +249,11 @@ async function getActiveTrackings() {
       if (httpStatus === 404) {
         registrarConsultaSemRetorno(trackingNumber, carrier, registro, "código não encontrado (404)");
       } else {
+        // Erro de transporte: a API intermediária caiu, ficou sem resposta ou
+        // foi desligada. Nao e culpa do codigo, entao ele nao sai da fila --
+        // mas a rodada inteira precisa saber, senao o ciclo termina "sem erro"
+        // consultando centenas de codigos e recebendo zero status.
+        semResposta++;
         logger.warn("mrShelby: falha ao consultar transportadora", {
           trackingNumber,
           carrier,
@@ -257,6 +266,27 @@ async function getActiveTrackings() {
 
   if (ignorados) {
     logger.info(`mrShelby: ${ignorados} tracking(s) fora da fila (código não reconhecido)`);
+  }
+
+  // O painel precisa distinguir "ninguem se moveu" de "ninguem respondeu".
+  // Em 03/12/2026 a API intermediaria foi desligada por cobranca: o ciclo
+  // seguiu rodando, consultou 402 codigos, recebeu 402 erros e a linha de
+  // saude continuou verde. Sem esses numeros, a falha so aparece horas depois.
+  try {
+    gravarSaude({
+      consultas: consultadas,
+      status_obtidos: results.length,
+      sem_resposta: semResposta,
+    });
+  } catch (err) {
+    logger.warn("Não consegui registrar as consultas da rodada", { error: err.message });
+  }
+
+  if (consultadas && !results.length) {
+    logger.error("mrShelby: nenhuma transportadora respondeu nesta rodada", {
+      consultas: consultadas,
+      semResposta,
+    });
   }
 
   return results;
