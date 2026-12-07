@@ -102,6 +102,11 @@ function upsertTracking({ trackingNumber, lastStatus, rawStatus, orderId, fulfil
     // grupo de WhatsApp da logística, um por situação. Mesma ideia de
     // avisos_enviados, que é o do cliente.
     avisos_grupo: existing.avisos_grupo ?? {},
+    // { n: 2, evento_em: "..." } — qual tentativa de entrega é a atual. A
+    // transportadora não informa o número (os Correios repetem a mesma frase),
+    // então a conta é nossa. Sem preservar aqui, ela reiniciaria a cada
+    // rodada e a segunda tentativa nunca chegaria a ser avisada.
+    tentativas_entrega: existing.tentativas_entrega ?? null,
     updated_at: new Date().toISOString(),
   };
   _save(data);

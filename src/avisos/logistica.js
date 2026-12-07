@@ -4,7 +4,9 @@
  * São três coisas diferentes:
  *
  *   1. AVISO IMEDIATO — um por caso que exige alguém da equipe agir. Sai uma
- *      vez por remessa e por situação, como os avisos ao cliente.
+ *      vez por remessa e por situação, como os avisos ao cliente. A exceção é
+ *      a tentativa de entrega: a partir da segunda, cada tentativa nova da
+ *      transportadora é notícia nova.
  *   2. AVISO DE SAÚDE — o rastreio parou de funcionar. Toca a qualquer hora,
  *      inclusive de madrugada: foi esse tipo de falha que passou dias sem
  *      ninguém notar em outubro e de novo em 03/12/2026.
@@ -58,6 +60,15 @@ const IMEDIATOS = {
     acao: "Verificar com a transportadora.",
   },
 };
+
+// Tentativa de entrega fica de fora do catálogo acima porque não vale por si:
+// só a SEGUNDA tentativa em diante é aviso. A primeira é rotina da
+// transportadora e o cliente já recebe e-mail por ela.
+const TENTATIVA = {
+  emoji: "🔁",
+  acao: "Confirmar com o cliente quem recebe e em que horário.",
+};
+const TENTATIVA_MINIMA = 2;
 
 const DIAS_SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
@@ -158,6 +169,13 @@ function textoImediato(item) {
   return `${cabeca}\n${meio}\n👉 ${modelo.acao}`;
 }
 
+/** Aviso da segunda tentativa em diante. */
+function textoTentativa(item, n) {
+  const cabeca = `${TENTATIVA.emoji} ${n}ª tentativa de entrega sem sucesso — Pedido ${item.pedido || "sem número"} · ${primeiroNome(item.cliente)}`;
+  const meio = `${item.transportadora} ${item.codigo}`;
+  return `${cabeca}\n${meio}\n👉 ${TENTATIVA.acao}`;
+}
+
 /* ── Avisos imediatos ───────────────────────────────────────────────────── */
 
 function jaAvisado(codigo, chave) {
@@ -174,12 +192,85 @@ function marcarAvisado(codigo, chave) {
 }
 
 /**
- * Casos que ainda não foram avisados. O painel já tirou da lista o que está
- * entregue, fora do acompanhamento (TikTok), com código substituído, adiado
- * ou resolvido — por isso a fonte é ele, e não o banco cru.
+ * Avisos a enviar, já sem o que foi avisado antes. O painel já tirou da lista
+ * o que está entregue, fora do acompanhamento (TikTok), com código
+ * substituído, adiado ou resolvido — por isso a fonte é ele, e não o banco
+ * cru.
+ *
+ * A chave de controle da tentativa leva o número ("tentativa_2"): cada
+ * tentativa nova da transportadora é notícia nova, ao contrário das outras
+ * situações, que avisam uma vez por remessa.
  */
-function pendentesDeAviso(itens) {
-  return itens.filter((i) => IMEDIATOS[i.chave] && !jaAvisado(i.codigo, i.chave));
+function avisosDeCasos(itens, tentativas = {}) {
+  const avisos = [];
+
+  for (const item of itens) {
+    if (IMEDIATOS[item.chave]) {
+      if (jaAvisado(item.codigo, item.chave)) continue;
+      const texto = textoImediato(item);
+      if (texto) avisos.push({ codigo: item.codigo, chave: item.chave, texto });
+      continue;
+    }
+
+    if (item.chave === "tentativa") {
+      const n = tentativas[item.codigo] || 1;
+      if (n < TENTATIVA_MINIMA) continue;
+      const chave = `tentativa_${n}`;
+      if (jaAvisado(item.codigo, chave)) continue;
+      avisos.push({ codigo: item.codigo, chave, texto: textoTentativa(item, n) });
+    }
+  }
+
+  return avisos;
+}
+
+/* ── Tentativas de entrega ──────────────────────────────────────────────── */
+
+/**
+ * Qual tentativa de entrega é esta. Não existe campo com o número: os Correios
+ * repetem a mesma frase ("carteiro não atendido") em cada tentativa e só a
+ * data do evento muda, então a conta é feita aqui, comparando evento_em. A
+ * Jadlog numera ("AUSENTE 2") e o número dela vale mais que a nossa conta.
+ *
+ * Envio que já estava em tentativa quando isto entrou no ar começa do 1 e só
+ * avisa na próxima tentativa real: melhor perder um aviso do que despejar a
+ * fila inteira no grupo no dia em que foi ligado.
+ */
+function numeroDaTentativa(codigo, registro) {
+  const daJadlog = String(registro.raw_status || "").match(/AUSENTE\s*(\d+)/i);
+  if (daJadlog) return Number(daJadlog[1]);
+
+  const guardado = registro.tentativas_entrega || null;
+  const eventoAtual = registro.evento_em || registro.status_desde || null;
+
+  if (!guardado) {
+    patchTracking(codigo, { tentativas_entrega: { n: 1, evento_em: eventoAtual } });
+    return 1;
+  }
+
+  if (eventoAtual && guardado.evento_em !== eventoAtual) {
+    const n = (guardado.n || 1) + 1;
+    patchTracking(codigo, { tentativas_entrega: { n, evento_em: eventoAtual } });
+    return n;
+  }
+
+  return guardado.n || 1;
+}
+
+/**
+ * Atualiza a contagem de todos os casos em tentativa. Roda a cada ciclo,
+ * inclusive de madrugada: a contagem acompanha a transportadora, não o
+ * horário em que a gente avisa.
+ */
+function contarTentativas(itens, registros) {
+  const contagem = {};
+  for (const item of itens) {
+    if (item.chave !== "tentativa") continue;
+    const registro = registros[item.codigo];
+    if (!registro) continue;
+    contagem[item.codigo] = numeroDaTentativa(item.codigo, registro);
+  }
+  return contagem;
 }
 
 /* ── Saúde ──────────────────────────────────────────────────────────────── */
@@ -349,22 +440,22 @@ async function avisarGrupoLogistica() {
   const painel = await listarAnomalias();
   const registros = listarTrackings();
 
-  // 1) Saúde: fora da fila noturna de propósito.
+  // 1) Contagem de tentativas: sempre, mesmo de madrugada.
+  const tentativas = contarTentativas(painel.itens, registros);
+
+  // 2) Saúde: fora da fila noturna de propósito.
   await cuidarDaSaude(painel.saude);
 
-  // 2) Avisos imediatos: presos entre 20h e 8h.
+  // 3) Avisos de caso: presos entre 20h e 8h.
   if (!dentroDaNoite(partes)) {
-    const pendentes = pendentesDeAviso(painel.itens);
-    for (let i = 0; i < pendentes.length; i++) {
-      const item = pendentes[i];
-      const texto = textoImediato(item);
-      if (!texto) continue;
+    const avisos = avisosDeCasos(painel.itens, tentativas);
+    for (let i = 0; i < avisos.length; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, 2000));
-      const ok = await whats.enviar(texto);
-      if (ok) marcarAvisado(item.codigo, item.chave);
+      const ok = await whats.enviar(avisos[i].texto);
+      if (ok) marcarAvisado(avisos[i].codigo, avisos[i].chave);
     }
-    if (pendentes.length) {
-      logger.info("Avisos de logística processados", { casos: pendentes.length, enviando: whats.ligado() });
+    if (avisos.length) {
+      logger.info("Avisos de logística processados", { casos: avisos.length, enviando: whats.ligado() });
     }
   }
 
@@ -402,6 +493,10 @@ module.exports = {
   avisarGrupoLogistica,
   // expostos para teste
   textoImediato,
+  textoTentativa,
+  avisosDeCasos,
+  numeroDaTentativa,
+  contarTentativas,
   textoResumo,
   incidenteDeSaude,
   dentroDaNoite,
