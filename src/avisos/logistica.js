@@ -159,21 +159,63 @@ function formataDia(data) {
   return `${d}/${m}`;
 }
 
+/**
+ * Como o caso é identificado no aviso.
+ *
+ * O normal é número do pedido e primeiro nome. Mas quando o pedido já não
+ * existe na Shopify a busca devolve 404 e o painel fica sem número e sem
+ * nome: o aviso saía como "Pedido sem número · cliente", que não diz a
+ * ninguém qual envio é. Nesses casos o código de rastreio passa a ser a
+ * identificação, com a observação do porquê — quem for atender procura
+ * pelo código na transportadora e no painel. Sem nome de cliente, que
+ * também não veio da Shopify.
+ */
+function identificacao(item) {
+  if (item.pedido) {
+    return {
+      cabeca: `Pedido ${item.pedido} · ${primeiroNome(item.cliente)}`,
+      repeteCodigo: true,
+      nota: null,
+    };
+  }
+  return {
+    cabeca: `${item.transportadora} ${item.codigo}`,
+    repeteCodigo: false,
+    nota: "⚠️ pedido não encontrado na Shopify",
+  };
+}
+
 /** Aviso de um caso. Pedido, primeiro nome, código e transportadora — nada mais. */
 function textoImediato(item) {
   const modelo = IMEDIATOS[item.chave];
   if (!modelo) return null;
 
-  const cabeca = `${modelo.emoji} ${modelo.titulo} — Pedido ${item.pedido || "sem número"} · ${primeiroNome(item.cliente)}`;
-  const meio = [`${item.transportadora} ${item.codigo}`, linhaPrazo(item)].filter(Boolean).join(" · ");
-  return `${cabeca}\n${meio}\n👉 ${modelo.acao}`;
+  const id = identificacao(item);
+  const meio = [
+    id.repeteCodigo ? `${item.transportadora} ${item.codigo}` : null,
+    id.nota,
+    linhaPrazo(item),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return [`${modelo.emoji} ${modelo.titulo} — ${id.cabeca}`, meio, `👉 ${modelo.acao}`]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** Aviso da segunda tentativa em diante. */
 function textoTentativa(item, n) {
-  const cabeca = `${TENTATIVA.emoji} ${n}ª tentativa de entrega sem sucesso — Pedido ${item.pedido || "sem número"} · ${primeiroNome(item.cliente)}`;
-  const meio = `${item.transportadora} ${item.codigo}`;
-  return `${cabeca}\n${meio}\n👉 ${TENTATIVA.acao}`;
+  const id = identificacao(item);
+  const meio = [id.repeteCodigo ? `${item.transportadora} ${item.codigo}` : null, id.nota]
+    .filter(Boolean)
+    .join(" · ");
+  return [
+    `${TENTATIVA.emoji} ${n}ª tentativa de entrega sem sucesso — ${id.cabeca}`,
+    meio,
+    `👉 ${TENTATIVA.acao}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /* ── Avisos imediatos ───────────────────────────────────────────────────── */
@@ -504,4 +546,5 @@ module.exports = {
   partesSP,
   horaDoResumo,
   primeiroNome,
+  identificacao,
 };
