@@ -15,6 +15,7 @@ const cron = require("node-cron");
 const { syncFulfillmentEvents } = require("../fulfillment/syncEvents");
 const { createMissingCorreiosLogFulfillments } = require("../fulfillment/createFulfillments");
 const { gravarSaude } = require("../db");
+const { avisarGrupoLogistica } = require("../avisos/logistica");
 const logger = require("../logger");
 
 const POLL_CRON = process.env.POLL_CRON || "0 */3 * * *";
@@ -65,6 +66,15 @@ async function runCycle(trigger) {
     });
   } catch (err) {
     logger.warn("Não consegui registrar a saúde do ciclo", { error: err.message });
+  }
+
+  // Avisa o grupo de logística depois que o ciclo já gravou tudo: o painel
+  // que alimenta o aviso lê do banco, então ele precisa estar atualizado.
+  // Falha aqui não é falha do ciclo.
+  try {
+    await avisarGrupoLogistica();
+  } catch (err) {
+    logger.warn("Não consegui avisar o grupo de logística", { error: err.message });
   }
 
   logger.info(`Fulfillment cycle done (${trigger})`);

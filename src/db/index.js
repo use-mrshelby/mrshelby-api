@@ -94,6 +94,14 @@ function upsertTracking({ trackingNumber, lastStatus, rawStatus, orderId, fulfil
     // "tiktok" = a loja despacha, mas quem fala com o cliente é o canal.
     // Fica fora da fila e do painel.
     fora_do_acompanhamento: existing.fora_do_acompanhamento ?? null,
+    // código que saiu do envio na Shopify (etiqueta trocada). Quem marca é o
+    // syncEvents; aqui só preservamos, senão a marca some na rodada seguinte
+    // e o código volta para a fila.
+    substituido_em: existing.substituido_em ?? null,
+    // { endereco: "2026-12-07T...", devolucao: ... } — avisos já mandados ao
+    // grupo de WhatsApp da logística, um por situação. Mesma ideia de
+    // avisos_enviados, que é o do cliente.
+    avisos_grupo: existing.avisos_grupo ?? {},
     updated_at: new Date().toISOString(),
   };
   _save(data);
